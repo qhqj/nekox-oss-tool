@@ -22,6 +22,17 @@ struct Account {
     name: String,
     notes: String,
     config: Config,
+    #[serde(default)]
+    buckets: Vec<BucketTarget>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BucketTarget {
+    region: String,
+    bucket: String,
+    endpoint: String,
+    public_base_url: String,
 }
 
 #[derive(Deserialize)]
@@ -36,7 +47,7 @@ struct Config {
     public_base_url: String,
 }
 
-fn validate(data: &str) -> Result<(), String> {
+fn validate(data: &str) -> Result<Vault, String> {
     if data.is_empty() || data.len() > MAX_VAULT_BYTES {
         return Err("账号库为空或超过 1 MiB 限制。".into());
     }
@@ -57,6 +68,13 @@ fn validate(data: &str) -> Result<(), String> {
             return Err("账号名称、备注或标识不符合要求。".into());
         }
         let config = &account.config;
+        if account.buckets.len() > 99 || account.buckets.iter().any(|target| {
+            target.bucket.trim().is_empty() || target.region.trim().is_empty()
+                || [&target.bucket, &target.region, &target.endpoint, &target.public_base_url]
+                    .iter().any(|field| field.len() > 16 * 1024)
+        }) {
+            return Err("Bucket 配置无效或数量超过限制。".into());
+        }
         if [
             &config.region,
             &config.bucket,
@@ -75,7 +93,7 @@ fn validate(data: &str) -> Result<(), String> {
     if !vault.active_account_id.is_empty() && !ids.contains(vault.active_account_id.as_str()) {
         return Err("当前账号不存在于账号库中。".into());
     }
-    Ok(())
+    Ok(vault)
 }
 
 #[tauri::command]
@@ -252,7 +270,12 @@ mod windows {
     }
 
     fn encode(data: &str) -> Result<Vec<u8>, String> {
-        validate(data)?;
+        // Old encrypted records remain readable. Never accept credentials on new writes.
+        if validate(data)?.accounts.iter().any(|account| {
+            !account.config.access_key_secret.is_empty() || !account.config.sts_token.is_empty()
+        }) {
+            return Err("账号库只能保存非敏感资料。".into());
+        }
         let ciphertext = crypt(data.as_bytes(), true)?;
         let mut output = Vec::with_capacity(MAGIC.len() + ciphertext.len());
         output.extend_from_slice(MAGIC);
@@ -350,8 +373,11 @@ mod windows {
             let data = super::super::tests::sample();
             let encrypted = encode(&data).unwrap();
             assert!(!encrypted
-                .windows(b"synthetic-secret".len())
-                .any(|v| v == b"synthetic-secret"));
+                .windows(b"test-bucket".len())
+                .any(|v| v == b"test-bucket"));
+            let old = data.replace(r#""accessKeySecret":"""#, r#""accessKeySecret":"synthetic-secret""#);
+            assert!(validate(&old).is_ok());
+            assert!(encode(&old).is_err());
             assert_eq!(decode(&encrypted).unwrap(), data);
             let mut corrupted = encrypted.clone();
             let last = corrupted.len() - 1;
@@ -393,7 +419,8 @@ mod tests {
             "version": 1, "activeAccountId": "test", "accounts": [{
                 "id": "test", "name": "Synthetic test", "notes": "local test only",
                 "config": { "region": "oss-cn-test", "bucket": "test-bucket", "accessKeyId": "test-id",
-                    "accessKeySecret": "synthetic-secret", "stsToken": "", "endpoint": "", "publicBaseUrl": "" }
+                    "accessKeySecret": "", "stsToken": "", "endpoint": "", "publicBaseUrl": "" },
+                "buckets": [{"bucket":"other-bucket", "region":"oss-cn-test", "endpoint":"", "publicBaseUrl":""}]
             }]
         }).to_string()
     }
@@ -404,6 +431,9 @@ mod tests {
         assert!(validate(&sample().replace("\"version\":1", "\"version\":2")).is_err());
         assert!(validate(r#"{"version":1,"activeAccountId":"","accounts":[{}]}"#).is_err());
         let mut value: serde_json::Value = serde_json::from_str(&sample()).unwrap();
+        value["accounts"][0]["buckets"][0]["stsToken"] = "synthetic".into();
+        assert!(validate(&value.to_string()).is_err());
+        value["accounts"][0]["buckets"][0].as_object_mut().unwrap().remove("stsToken");
         let duplicate = value["accounts"][0].clone();
         value["accounts"].as_array_mut().unwrap().push(duplicate);
         assert!(validate(&value.to_string()).is_err());

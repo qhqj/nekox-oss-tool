@@ -1,8 +1,11 @@
 # Project Snapshot
 
 - Name: `nekox-oss-tool`
-- Version: `0.2.0`, Windows desktop app plus web development preview
+- Version: `1.0.0`, Windows desktop app, web preview and separate browser SDK / Node CLI
 - Stack: Vue 3 / Vite / TypeScript / ali-oss Browser SDK / Tauri 2
+- Sessions, directory pagination and transfer state live in separate Vue composables. The UI and external API share the catalog and upload service.
+- One primary bucket plus up to 99 alternate metadata-only targets per account. Existing single-target vaults remain readable. New native writes reject nonempty Secret and STS fields.
+- API v1 uses isolated caller-supplied credentials and no root probe, no local listening port and no desktop vault. See api/README.md.
 - Core: named accounts with notes -> lazy directory list -> recursive batch uploads -> public URL -> explicit download
 - Conflict dialog: overwrite / skip / rename, apply to remaining conflicts, retry failures, abort current transfer
 - Upload account and Prefix remain fixed while the dialog is open

@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { AccountState, OssAccount } from '../types/accounts'
 import type { OssConfig } from '../types/oss'
+import { bucketTarget } from './buckets'
 
 const LEGACY_KEY = 'nekox-oss-tool/config'
 const ACCOUNTS_KEY = 'nekox-oss-tool/accounts'
@@ -52,11 +53,19 @@ function readState(raw: string, includeSecrets: boolean): AccountState {
         throw new Error()
       }
       seen.add(candidate.id)
+      const buckets = candidate.buckets
+      if (buckets !== undefined && (!Array.isArray(buckets) || buckets.length > 99)) throw new Error()
       return {
         id: candidate.id,
         name: candidate.name.trim() || '未命名账号',
         notes: candidate.notes.trim(),
         config: readConfig(candidate.config, includeSecrets),
+        buckets: buckets?.map((item: unknown) => {
+          if (!record(item) || !['bucket', 'region', 'endpoint', 'publicBaseUrl'].every((key) => typeof item[key] === 'string')) throw new Error()
+          const target = bucketTarget(readConfig(item, false))
+          if (!target.bucket || !target.region) throw new Error()
+          return target
+        }),
       }
     })
     const activeAccountId = typeof value.activeAccountId === 'string' && seen.has(value.activeAccountId)
@@ -102,8 +111,8 @@ function metadataJson(state: AccountState): string {
   return JSON.stringify({
     version: 1,
     activeAccountId: state.activeAccountId,
-    accounts: state.accounts.map(({ id, name, notes, config }) => ({
-      id, name, notes,
+    accounts: state.accounts.map(({ id, name, notes, config, buckets }) => ({
+      id, name, notes, buckets: buckets?.map(bucketTarget),
       config: {
         region: config.region,
         bucket: config.bucket,

@@ -1,10 +1,14 @@
 import type { OssConfig } from './oss'
 
+export type BucketTarget = Pick<OssConfig, 'region' | 'bucket' | 'endpoint' | 'publicBaseUrl'>
+
 export interface OssAccount {
   id: string
   name: string
   notes: string
   config: OssConfig
+  /** Additional destinations sharing this account's session credentials. */
+  buckets?: BucketTarget[]
 }
 
 export interface AccountState {

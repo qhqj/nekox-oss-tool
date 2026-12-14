@@ -29,6 +29,21 @@ beforeEach(() => {
   tauri.isTauri.mockReturnValue(false)
 })
 
+it.each([false, true])('round trips extra targets without persisting nested secrets (desktop=%s)', async (desktop) => {
+  tauri.isTauri.mockReturnValue(desktop)
+  const storage = await import('../src/utils/config-storage')
+  const state = accountState()
+  state.accounts[0].buckets = [{ ...state.accounts[0].config, bucket: 'archive' }]
+  await storage.saveAccounts(state)
+  const raw = desktop ? tauri.invoke.mock.calls[0][1].data : localStorage.getItem(ACCOUNTS_KEY)!
+  expect(raw).not.toMatch(/simulated-(secret|token)/)
+  tauri.invoke.mockResolvedValue(raw)
+  vi.resetModules()
+  const restored = await (await import('../src/utils/config-storage')).loadAccounts()
+  expect(restored.accounts[0].config.accessKeySecret).toBe('')
+  expect(restored.accounts[0].buckets).toEqual([{ bucket: 'archive', region: 'oss-cn-beijing', endpoint: '', publicBaseUrl: '' }])
+})
+
 describe('web account storage', () => {
   it('persists only metadata and keeps credentials in the current module session', async () => {
     const storage = await import('../src/utils/config-storage')

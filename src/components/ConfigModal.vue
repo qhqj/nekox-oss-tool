@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import type { OssAccount } from '../types/accounts'
-import { applyParsedOssHost, normalizeHttpsUrl } from '../utils/oss-config'
+import Icon from './Icon.vue'
+import { copyAccount, bucketTarget, normalizedAccount, useTarget } from '../utils/buckets'
+import { applyParsedOssHost } from '../utils/oss-config'
 import { canAutoConnect, createInitialConfig } from '../utils/config-storage'
 import { useModalFocus } from '../utils/modal-focus'
 
@@ -29,9 +31,7 @@ function newAccount(): OssAccount {
   return { id, name: '', notes: '', config: createInitialConfig() }
 }
 
-function clone(account: OssAccount): OssAccount {
-  return { ...account, config: { ...account.config } }
-}
+
 
 const form = reactive<OssAccount>(newAccount())
 const drafts = new Map<string, OssAccount>()
@@ -39,22 +39,26 @@ const newDraftId = ref('')
 const parseHint = ref('')
 const formError = ref('')
 const confirmRemove = ref(false)
+const confirmBucket = ref(false)
+const bucketInput = ref<HTMLInputElement>()
+const bucketPicker = ref<HTMLSelectElement>()
 const desktop = isTauri()
 const dialog = ref<HTMLElement | null>(null)
 useModalFocus(() => props.open, dialog, () => { if (!props.connecting) emit('close') })
 const savedAccount = computed(() => props.accounts.find((account) => account.id === form.id))
-const dirty = computed(() => !savedAccount.value || JSON.stringify(clone(form)) !== JSON.stringify(savedAccount.value))
+const dirty = computed(() => !savedAccount.value || JSON.stringify(copyAccount(form)) !== JSON.stringify(savedAccount.value))
 
 function setDraft(account: OssAccount) {
-  Object.assign(form, clone(account))
+  Object.assign(form, copyAccount(account))
   parseHint.value = ''
   formError.value = ''
   confirmRemove.value = false
+  confirmBucket.value = false
 }
 
 function selectAccount(id: string) {
   if (props.connecting || id === form.id) return
-  drafts.set(form.id, clone(form))
+  drafts.set(form.id, copyAccount(form))
   const account = drafts.get(id) ?? props.accounts.find((candidate) => candidate.id === id)
   if (account) setDraft(account)
 }
@@ -69,7 +73,7 @@ function addAccount() {
     formError.value = '最多保存 100 个账号，请先移除不再使用的本机账号。'
     return
   }
-  drafts.set(form.id, clone(form))
+  drafts.set(form.id, copyAccount(form))
   const account = newAccount()
   newDraftId.value = account.id
   setDraft(account)
@@ -131,25 +135,47 @@ function submit(connect: boolean) {
     formError.value = '请填写账号名称，便于在列表中区分。'
     return
   }
+  let account: OssAccount
   try {
-    form.config.endpoint = normalizeHttpsUrl(form.config.endpoint, 'OSS Endpoint')
-    form.config.publicBaseUrl = normalizeHttpsUrl(form.config.publicBaseUrl, '公共访问基础地址', true)
+    account = normalizedAccount(form)
   } catch (error) {
-    formError.value = error instanceof Error ? error.message : '请检查 HTTPS 地址。'
+    formError.value = error instanceof Error ? error.message : '请检查 Bucket 配置。'
     return
   }
-  tryParseHostInput(form.config.bucket)
-  tryParseHostInput(form.config.region)
-  tryParseHostInput(form.config.endpoint)
-  if (connect && !canAutoConnect(form.config)) {
+  if (connect && !canAutoConnect(account.config)) {
     formError.value = '连接前请填写 Region、Bucket、AccessKey ID 和 AccessKey Secret。'
     return
   }
-  const account = clone(form)
   account.name = account.name.trim()
   account.notes = account.notes.trim()
   if (connect) emit('connect', account)
   else emit('save', account)
+}
+
+function editBucket(index: number) {
+  setDraft(useTarget(form, index))
+  nextTick(() => { if (bucketPicker.value) bucketPicker.value.selectedIndex = 0; bucketInput.value?.focus() })
+}
+
+function addBucket() {
+  if (props.connecting) return
+  try {
+    const next = normalizedAccount(form)
+    if (!next.config.bucket || !next.config.region) throw new Error('先填好当前 Bucket 和地域，再添加下一个。')
+    next.buckets = [bucketTarget(next.config), ...(next.buckets ?? [])]
+    Object.assign(next.config, { bucket: '', endpoint: '', publicBaseUrl: '' })
+    setDraft(next)
+    nextTick(() => bucketInput.value?.focus())
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : '请检查 Bucket 配置。'
+  }
+}
+
+function removeBucket() {
+  if (props.connecting || !form.buckets?.length) return
+  const next = useTarget(form, 1)
+  next.buckets = next.buckets?.slice(1)
+  setDraft(next)
 }
 
 function removeAccount() {
@@ -164,19 +190,17 @@ function removeAccount() {
     <section ref="dialog" class="modal-card config-card" role="dialog" aria-modal="true" aria-labelledby="account-dialog-title" tabindex="-1">
       <header class="modal-header">
         <div class="modal-heading">
-          <div class="modal-icon">☁</div>
+          <div class="modal-icon"><Icon name="user" /></div>
           <div>
             <h2 id="account-dialog-title">账号与连接</h2>
-            <p>为不同 AccessKey、Bucket 保存独立账号，选中后连接。</p>
+            <p>同一账号下的 Bucket 共用本次会话的凭据。</p>
           </div>
         </div>
         <button class="icon-button" type="button" aria-label="关闭" :disabled="connecting" @click="emit('close')">×</button>
       </header>
 
       <div class="security-note">
-        <template v-if="desktop">Windows 桌面版使用系统加密保存账号资料；Secret 和 STS Token 仅在本次会话保留，重启后需重新输入。</template>
-        <template v-else>网页版只保存账号资料；Secret 和 STS Token 仅在本次页面会话保留，刷新或重启后需重新输入。</template>
-        长期 AccessKey 适用于本地 / 内网兼容使用，公网使用优先配置 STS 临时凭证。
+        {{ desktop ? 'Windows 加密保存账号资料。' : '浏览器只保存账号资料。' }}Secret 和 STS Token 仅本次会话有效，重启或刷新后需重新填写。公网请使用 STS。
       </div>
 
       <div class="account-workspace">
@@ -208,21 +232,13 @@ function removeAccount() {
         <form class="account-editor" autocomplete="off" @submit.prevent="submit(true)">
           <fieldset :disabled="connecting">
             <div class="form-grid">
-              <label class="full-row">
+              <label>
                 <span>账号名称 <span v-if="dirty" class="draft-marker">· 未保存</span></span>
                 <input v-model="form.name" maxlength="60" placeholder="例如：个人图床 / 测试环境" />
               </label>
-              <label class="full-row">
+              <label>
                 <span>备注（可选）</span>
-                <textarea v-model="form.notes" rows="2" maxlength="300" placeholder="填写用途或负责人，不要在备注中填写密钥" />
-              </label>
-              <label>
-                <span>Region</span>
-                <input v-model="form.config.region" placeholder="oss-cn-beijing" @paste="onHostPaste" @blur="tryParseHostInput(form.config.region)" />
-              </label>
-              <label>
-                <span>Bucket</span>
-                <input v-model="form.config.bucket" placeholder="my-bucket 或粘贴 Bucket 域名" @paste="onHostPaste" @blur="tryParseHostInput(form.config.bucket)" />
+                <textarea v-model="form.notes" rows="1" maxlength="300" placeholder="填写用途或负责人，不要在备注中填写密钥" />
               </label>
               <label>
                 <span>AccessKey ID</span>
@@ -237,12 +253,36 @@ function removeAccount() {
                 <input v-model="form.config.stsToken" type="password" placeholder="使用 STS 临时凭证时填写" autocomplete="new-password" />
                 <small>临时凭证到期后需更新 Secret 与 Token。</small>
               </label>
-              <label class="full-row">
+              <div class="bucket-editor full-row">
+                <div class="bucket-title">
+                  <strong>存储桶</strong>
+                  <select ref="bucketPicker" aria-label="编辑 Bucket" :value="0" @change="editBucket(Number(($event.target as HTMLSelectElement).value))">
+                    <option :value="0">{{ form.config.bucket || '新 Bucket' }}</option>
+                    <option v-for="(target, index) in form.buckets" :key="index" :value="index + 1">{{ target.bucket || '未填写' }}</option>
+                  </select>
+                  <button type="button" class="secondary-button" :disabled="(form.buckets?.length ?? 0) >= 99" @click="addBucket">添加 Bucket</button>
+                  <button v-if="form.buckets?.length" type="button" class="remove-button" @click="confirmBucket = true">移除配置</button>
+                </div>
+                <small>保存时记住当前选中的桶。可直接粘贴阿里云 OSS 域名识别地域。</small>
+                <div v-if="confirmBucket" class="remove-confirmation">
+                  <p>从此账号移除 {{ form.config.bucket || '新 Bucket' }} 的本机配置？不会删除云端对象。</p>
+                  <div><button class="secondary-button" type="button" @click="confirmBucket = false">取消</button><button type="button" class="secondary-button danger-button" @click="removeBucket">确认移除配置</button></div>
+                </div>
+              </div>
+              <label>
+                <span>Region</span>
+                <input v-model="form.config.region" placeholder="oss-cn-beijing" @paste="onHostPaste" @blur="tryParseHostInput(form.config.region)" />
+              </label>
+              <label>
+                <span>Bucket</span>
+                <input ref="bucketInput" v-model="form.config.bucket" placeholder="my-bucket 或粘贴 Bucket 域名" @paste="onHostPaste" @blur="tryParseHostInput(form.config.bucket)" />
+              </label>
+              <label>
                 <span>OSS Endpoint（可选）</span>
                 <input v-model="form.config.endpoint" placeholder="https://oss-cn-beijing.aliyuncs.com" @paste="onHostPaste" @blur="tryParseHostInput(form.config.endpoint)" />
                 <small>一般留空；自定义时地域须与 Region 一致。支持粘贴 Bucket 域名自动识别。</small>
               </label>
-              <label class="full-row">
+              <label>
                 <span>公共访问基础地址（可选）</span>
                 <input v-model="form.config.publicBaseUrl" placeholder="https://cdn.example.com" />
                 <small>配置 CDN / 自定义域名时填写；否则使用 Bucket + Region 生成公共链接。</small>
@@ -270,7 +310,15 @@ function removeAccount() {
 </template>
 
 <style scoped>
-.config-card { width: min(940px, 94vw); }
+.config-card { width: min(920px, 96vw); }
+.bucket-editor { border-top: 1px solid var(--border-soft); padding-top: 12px; }
+.bucket-title { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+.bucket-title select { flex: 1; min-width: 100px; max-width: 100%; }
+.bucket-editor small { display: block; color: var(--text-2); margin-top: 6px; font-size: 11px; }
+.bucket-editor .remove-confirmation { margin: 10px 0 0; }
+.account-editor textarea { min-height: 36px; }
+.account-editor input { scroll-margin-block: 95px; }
+.account-item { justify-items: start; }
 .account-workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); margin-top: 16px; }
 .account-sidebar { padding: 4px 14px 18px; border-right: 1px solid var(--border-soft); }
 .account-list-heading { display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 0 2px 12px; }

@@ -105,6 +105,29 @@ describe('account profile dialog', () => {
     expect(input('STS Token').type).toBe('password')
   })
 
+  it('keeps bucket settings independent, shares credentials and rejects duplicates', async () => {
+    const { events } = mount()
+    await fill('公共访问基础地址', 'cdn.example.test/old')
+    button('添加 Bucket').click(); await nextTick()
+    expect(input('Bucket').value).toBe('')
+    expect(input('公共访问基础地址').value).toBe('')
+    expect(input('AccessKey Secret').value).toBe('mock-secret-a')
+    await fill('Bucket', 'bucket-a')
+    button('仅保存').click(); await nextTick()
+    expect(events.save).not.toHaveBeenCalled()
+    await fill('Bucket', 'bucket-b')
+    await fill('Region', 'oss-cn-hangzhou')
+    button('保存并连接').click()
+    const saved = events.connect.mock.calls[0][0]
+    expect(saved.config.bucket).toBe('bucket-b')
+    expect(saved.buckets).toEqual([{ bucket: 'bucket-a', region: 'oss-cn-beijing', endpoint: '', publicBaseUrl: 'https://cdn.example.test/old' }])
+    button('移除配置').click(); await nextTick()
+    button('确认移除配置').click(); await nextTick()
+    expect(input('Bucket').value).toBe('bucket-a')
+    expect(input('公共访问基础地址').value).toBe('https://cdn.example.test/old')
+    expect(events.remove).not.toHaveBeenCalled()
+  })
+
   it('starts new accounts without copying another profile credentials or notes', async () => {
     const { events } = mount()
     button('＋ 新增账号').click()

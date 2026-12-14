@@ -1,7 +1,9 @@
 import OSS from 'ali-oss'
-import type { OssConfig, OssEntry, OssListResult, UploadResult } from '../types/oss'
-import { basename, encodeObjectKey, joinPrefix, splitFileName, validateUploadFileName, validateUploadRelativePath } from '../utils/file'
-import { applyParsedOssHost, formatOssConnectError, normalizeHttpsUrl } from '../utils/oss-config'
+import type { OssConfig, OssListResult, UploadResult } from '../types/oss'
+import { basename, joinPrefix, splitFileName, validateUploadFileName, validateUploadRelativePath } from '../utils/file'
+import { formatOssConnectError } from '../utils/oss-config'
+import { normalizeTarget } from '../utils/buckets'
+import { objectUrl, readPage } from './catalog'
 import { abortable, UploadFailure, UploadSession, UploadStoppedError } from '../utils/upload'
 import type { UploadCredentials, UploadOptions, UploadOutcome } from '../utils/upload'
 import { createUploadTransport, limitUploadRequestRetries } from '../utils/upload-transport'
@@ -59,29 +61,38 @@ export class OssBrowserService {
     if (normalized.stsToken) options.stsToken = normalized.stsToken
     if (normalized.endpoint) options.endpoint = normalized.endpoint
     if (signal) options.urllib = createUploadTransport(signal)
-    const client = new OSS(options as any)
-    if (signal) limitUploadRequestRetries(client as unknown as { request: (params: object) => Promise<unknown> })
+    const client = new OSS(options)
+    if (signal) limitUploadRequestRetries(client)
     return client
   }
 
-  async connect(config: OssConfig, accountId = ''): Promise<void> {
-    if (this.uploading) throw new Error('请先暂停上传再连接账号。')
-    const normalized = this.normalizeConfig(config)
-
-    let client: OSS
+  /** Build a session without a probe. API clients only request the prefix chosen by the caller. */
+  static create(config: OssConfig, accountId = ''): OssBrowserService {
+    const service = new OssBrowserService()
+    const normalized = service.normalizeConfig(config)
     try {
-      client = this.makeClient(normalized)
-      // 用一次极小的对象列表请求验证凭证、Bucket、Region 与 CORS。
-      await client.listV2({ 'max-keys': 1 })
+      service.client = service.makeClient(normalized, new AbortController().signal)
     } catch (error) {
       throw new Error(formatOssConnectError(error))
     }
+    service.config = normalized
+    service.accountId = accountId
+    return service
+  }
 
+  async connect(config: OssConfig, accountId = ''): Promise<OssListResult> {
+    if (this.uploading) throw new Error('请先暂停上传再连接账号。')
+    const normalized = this.normalizeConfig(config)
+    let client: OSS
+    try { client = this.makeClient(normalized) }
+    catch (error) { throw new Error(formatOssConnectError(error)) }
+    const firstPage = await readPage(client)
     if (this.uploading) throw new Error('上传期间不能替换连接，请先暂停。')
     this.client = client
     this.config = normalized
     this.generation += 1
     this.accountId = accountId
+    return firstPage
   }
 
   /** Manual replacement in memory only; no STS service, list check or persistence. */
@@ -104,49 +115,7 @@ export class OssBrowserService {
   }
 
   async list(prefix = '', continuationToken = ''): Promise<OssListResult> {
-    const client = this.requireClient()
-    const query: Record<string, string | number> = {
-      delimiter: '/',
-      'max-keys': 300,
-    }
-
-    // 根目录省略空 prefix，避免 SDK 与 OSS 对空查询参数的 V4 签名处理不一致。
-    if (prefix) query.prefix = prefix
-    if (continuationToken) query['continuation-token'] = continuationToken
-
-    let raw: {
-      prefixes?: string[]
-      objects?: Array<{ name: string; size?: number | string }>
-      isTruncated?: boolean
-      nextContinuationToken?: string
-    }
-    try {
-      raw = (await client.listV2(query)) as unknown as typeof raw
-    } catch (error) {
-      throw new Error(formatOssConnectError(error))
-    }
-
-    const folders: OssEntry[] = (raw.prefixes ?? []).map((folderKey) => ({
-      type: 'folder',
-      name: basename(folderKey),
-      key: folderKey,
-      size: 0,
-    }))
-
-    const files: OssEntry[] = (raw.objects ?? [])
-      .filter((object) => object.name !== prefix && !object.name.endsWith('/'))
-      .map((object) => ({
-        type: 'file',
-        name: basename(object.name),
-        key: object.name,
-        size: Number(object.size ?? 0),
-      }))
-
-    return {
-      entries: [...folders, ...files],
-      nextContinuationToken: raw.nextContinuationToken ?? '',
-      isTruncated: Boolean(raw.isTruncated),
-    }
+    return readPage(this.requireClient(), prefix, continuationToken)
   }
 
   async upload(
@@ -280,14 +249,7 @@ export class OssBrowserService {
   }
 
   publicUrl(key: string): string {
-    const config = this.requireConfig()
-    const encodedKey = encodeObjectKey(key)
-
-    if (config.publicBaseUrl) {
-      return `${config.publicBaseUrl.replace(/\/$/, '')}/${encodedKey}`
-    }
-
-    return `https://${config.bucket}.${config.region}.aliyuncs.com/${encodedKey}`
+    return objectUrl(this.requireConfig(), key)
   }
 
   signedDownloadUrl(key: string, filename?: string): string {
@@ -356,18 +318,11 @@ export class OssBrowserService {
   private normalizeConfig(config: OssConfig): OssConfig {
     const normalized = {
       ...config,
-      region: config.region.trim(),
-      bucket: config.bucket.trim(),
+      ...normalizeTarget(config),
       accessKeyId: config.accessKeyId.trim(),
       accessKeySecret: config.accessKeySecret.trim(),
       stsToken: config.stsToken.trim(),
-      endpoint: normalizeHttpsUrl(config.endpoint, 'OSS Endpoint'),
-      publicBaseUrl: normalizeHttpsUrl(config.publicBaseUrl, '公共访问基础地址', true),
     }
-
-    applyParsedOssHost(normalized, normalized.bucket)
-    applyParsedOssHost(normalized, normalized.region)
-    applyParsedOssHost(normalized, normalized.endpoint)
 
     if (!normalized.region) throw new Error('请填写 Region，例如 oss-cn-hangzhou。')
     if (!normalized.bucket) throw new Error('请填写 Bucket。')

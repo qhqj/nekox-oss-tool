@@ -4,6 +4,7 @@ import type { OssBrowserService } from '../services/oss'
 import { formatBytes, validateUploadFileName, validateUploadRelativePath } from '../utils/file'
 import { abortable, isCredentialFailure, UploadSession, UploadStoppedError } from '../utils/upload'
 import type { ConflictAction, UploadCredentials, UploadQueueItem, UploadStatus } from '../utils/upload'
+import Icon from './Icon.vue'
 import { useModalFocus } from '../utils/modal-focus'
 
 const props = defineProps<{
@@ -54,6 +55,7 @@ const counts = computed(() => {
   for (const item of queue.value) result[item.status] += 1
   return result
 })
+const completedLinks = computed(() => queue.value.flatMap((item) => item.result ? [item.result.publicUrl] : []))
 const totalBytes = computed(() => queue.value.reduce((sum, item) => sum + item.file.size, 0))
 const statusLabels: Record<UploadStatus, string> = {
   pending: '等待', uploading: '上传中', success: '成功', failed: '失败', skipped: '已跳过',
@@ -234,7 +236,7 @@ function updateCredentials() {
     <section ref="dialog" class="modal-card upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-title" tabindex="-1">
       <header class="modal-header">
         <div class="modal-heading">
-          <div class="modal-icon">↑</div>
+          <div class="modal-icon"><Icon name="upload" /></div>
           <div>
             <h2 id="upload-title">上传文件</h2>
             <p>{{ accountLabel }} · 目标目录：/{{ prefix }}</p>
@@ -296,6 +298,7 @@ function updateCredentials() {
       </div>
 
       <footer class="modal-actions upload-actions">
+        <button v-if="completedLinks.length" type="button" class="secondary-button" @click="emit('copy', completedLinks.join('\n'))"><Icon name="link" />复制成功链接（{{ completedLinks.length }}）</button>
         <button class="secondary-button" type="button" :disabled="running" @click="emit('close')">关闭</button>
         <button v-if="counts.failed" class="secondary-button" type="button" :disabled="running || credentialsBlocked" @click="retryFailed">重试失败项</button>
         <button v-if="running" class="secondary-button" type="button" :disabled="stopRequested" @click="requestStop">暂停当前上传</button>
@@ -328,10 +331,10 @@ function updateCredentials() {
 .upload-content { overflow: auto; padding: 24px; min-height: 0; }
 .hidden-picker { display: none; }
 .pick-actions, .queue-item-header, .filename-edit, .result-link, .conflict-actions { display: flex; align-items: center; gap: 10px; }
-.pick-actions { flex-wrap: wrap; }
-.pick-actions > span, .queue-size, .queue-note, .queue-summary { color: #77849b; font-size: 13px; }
+.pick-actions { flex-wrap: wrap; padding: 16px; background: var(--bg-app); border-radius: 10px; }
+.pick-actions > span, .queue-size, .queue-note, .queue-summary { color: var(--text-3); font-size: 13px; }
 .queue-note { line-height: 1.7; margin: 12px 0; }
-.queue-empty { padding: 48px 12px; border: 1px dashed #cdd6e5; border-radius: 12px; color: #77849b; text-align: center; }
+.queue-empty { margin-top: 18px; background: var(--bg-app); padding: 48px 12px; border: 1px dashed #cdd6e5; border-radius: 12px; color: var(--text-3); text-align: center; }
 .upload-queue { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 12px; }
 .queue-item { padding: 14px; border: 1px solid #e1e6ef; border-radius: 12px; min-width: 0; }
 .queue-path { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
@@ -340,7 +343,7 @@ function updateCredentials() {
 .status-success .queue-status { color: #148461; }
 .status-failed .queue-status, .item-error { color: #bb3945; }
 .filename-edit { margin-top: 10px; }
-.filename-edit > span { font-size: 12px; white-space: nowrap; color: #77849b; }
+.filename-edit > span { font-size: 12px; white-space: nowrap; color: var(--text-3); }
 .filename-edit input, .result-link input { flex: 1; min-width: 0; }
 .filename-edit input { padding: 7px 10px; font-size: 13px; }
 .item-error, .rename-notice { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }

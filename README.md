@@ -11,6 +11,14 @@
 - 当前安装包没有代码签名证书，Windows 可能显示未知发布者提示。
 - 软件界面为中文；英文 README 和英文安装向导不代表软件已提供英文界面。
 
+## 1.0.0 使用指南
+
+- **切账号或存储桶**。打开“账号”，填好当前桶后点“添加 Bucket”，设置第二个桶的地域、Endpoint 和公共域名。通过“编辑 Bucket”下拉框选择目标，点“保存并连接”。侧栏可独立切账号、切桶。每个账号最多 100 个桶，同一账号共用会话凭据。只有目标桶根目录首屏与本机保存都成功才切换。切换后从根目录开始，不自动枚举阿里云账号下的桶。
+- **查找与导航**。点击路径旁的铅笔输入目录，例如 `images/2026/`。路径旁的星标可收藏目录，收藏按目标隔离，最近访问在切换目标后清空，两者都不写磁盘。可用上一页、下一页和目录面包屑。筛选、类型、排序和统计都只针对当前页。网格只显示类型图标。
+- **批量复制**。勾选可见文件后，按显示顺序复制公共链接、Object Key 或 JSON 清单。切换筛选条件、目录或页码会清空选择。上传弹窗也可以一次复制本轮已成功的链接。
+- **其他软件接入**。下载 [接口包](https://github.com/qhqj/nekox-oss-tool/releases/download/v1.0.0/Nekox-OSS-Tool-1.0.0-api.zip)，浏览器直接导入 ESM，其他程序通过 Node.js 22+ 子进程的标准输入输出调用。支持公开链接生成、分页列举和上传，默认同名跳过。详见 [接口协议与 Python 示例](api/README.md)。接口不使用桌面凭据，不监听端口。
+- **从旧版升级**。原桶继续保留，重启需重新填写 Secret 和临时 Token。旧版程序无法读取带有多桶字段的新账号库，请在升级前保留原有非敏感配置，避免降级覆盖。
+
 ## 功能
 
 - 连接 OSS：支持 Region、Bucket、AccessKey、STS Token、自定义 Endpoint 与公共域名，粘贴 OSS 域名可识别 Bucket 和地域。
@@ -21,12 +29,12 @@
 - 发现同名文件弹窗选择“覆盖 / 不上传 / 自动重命名”，可应用到本轮后续冲突；改名按 `name (n).ext` 递增。成功项显示最终 Object Key 与公共链接。
 - 8 MiB 及以上文件使用分片上传，显示进度与结果。
 - 复制公共 URL，主动点击才预览图片或下载文件；Windows 桌面下载先选新文件位置，再流式写入，显示已接收字节数并可取消。
-- Windows 使用当前用户的 DPAPI 加密保存账号资料，重启后需重新输入 Secret / STS Token。暖色界面、统一应用图标、原生窗口控制。
+- Windows 使用当前用户的 DPAPI 加密保存账号资料，重启后需重新输入 Secret / STS Token。深色导航、浅色文件区与原生窗口控制。
 - 无业务后端，无自动缩略图，无删除功能。
 
 ## 首次使用
 
-1. 打开“管理账号”，新增账号，填写名称、备注、Region、Bucket、AccessKey ID / Secret；使用临时凭证时同时填写 STS Token。
+1. 打开“账号”，新增账号，填写名称、备注、Region、Bucket、AccessKey ID / Secret；使用临时凭证时同时填写 STS Token。
 2. 保存并连接，进入目标目录，点击“上传文件 / 文件夹”，选择文件后确认开始上传。文件夹会保留自己的根目录，例如 `photos/2026/a.jpg`。
 3. 需要公共链接时，对象必须能够匿名访问，或填写可公开访问的 CDN 基础地址。私有对象的下载使用短期签名 URL。
 
@@ -36,7 +44,7 @@ Web 开发预览仅保存账号名称、备注及非敏感连接元数据，Secr
 
 Endpoint 和公共访问基础地址仅接受 HTTPS；省略协议的域名会规范为 HTTPS。Endpoint 不能带路径，公共地址允许 CDN 路径前缀；两者均拒绝用户名、密码、查询参数与片段。不自动更改 Bucket 的 CORS 或 RAM 权限。
 
-账号切换和目录切换在上传弹窗打开期间锁定。移除账号只删除本机配置，不会删除 Bucket 中的对象。
+上传弹窗打开期间锁定账号、桶和目录。下载时锁定账号和桶，仍可浏览目录。移除账号只删除本机配置，不会删除 Bucket 中的对象。
 
 弹窗打开后焦点进入弹窗，Tab / Shift+Tab 在最上层弹窗内循环，退出后回到入口。Escape 关闭空闲弹窗；上传中或同名确认时先暂停并保留队列，重新按一次才关闭；长按不会连续关闭。账号连接处理中不能退出。同名确认默认聚焦“自动重命名”，不会因打开弹窗而默认选择覆盖。
 
@@ -73,10 +81,12 @@ npm run dev:desktop
 npm run typecheck
 npm test
 npm run build
+npm run build:api
+node tests/api-package.mjs
 npm run build:desktop
 ```
 
-NSIS 安装包位于 `src-tauri/target/release/bundle/nsis/`。本地交付副本与 SHA-256 位于 `install/`；此目录不提交 Git。`npm run dev` 仅用于前端开发预览。自动化测试使用模拟 OSS 请求及合成凭证，不代表真实 Bucket 联调。
+NSIS 安装包位于 `src-tauri/target/release/bundle/nsis/`。接口产物位于 `install/api/`。运行下方打包脚本生成完整交付副本与 SHA-256，位于 `install/`；此目录不提交 Git。`npm run dev` 仅用于前端开发预览。自动化测试使用模拟 OSS 请求及合成凭证，不代表真实 Bucket 联调。
 
 仅验证构建、避免读取本机 `.env` 时，运行 `npm run build -- --config tests/build.config.ts`。Vitest 也禁用 `.env` 加载。
 
@@ -92,12 +102,12 @@ npx tauri icon public/app-icon.svg
 
 ## 发布
 
-`.github/workflows/release.yml` 在推送 `v*` 标签时执行 Windows 类型检查、前端与 NSIS 构建，上传安装包和 SHA-256 校验文件到 GitHub Release。发布前保持 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json` 的应用版本一致。
+`.github/workflows/release.yml` 在推送 `v*` 标签时执行 Windows 类型检查、前端与 NSIS 构建，上传安装包、API 压缩包和 SHA-256 校验文件到 GitHub Release。发布前保持 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json` 的应用版本一致。
 
 ```bash
 git push origin main
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 后续版本使用新的版本号与标签；发布记录不提供应用内自动更新。

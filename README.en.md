@@ -11,6 +11,14 @@ Download `Nekox-OSS-Tool-VERSION-windows-x64-setup.exe` from [Releases](https://
 - Builds are currently unsigned. Windows may show an unknown-publisher warning.
 - The application UI is Chinese. The English documentation and installer do not imply an English application UI.
 
+## What's new in 1.0.0
+
+Add up to 100 manually configured buckets to an account, each with its own region, endpoint and public base URL. Switching verifies the first page and saves the profile before replacing the current connection. The application does not request bucket enumeration. The previous single-bucket profile still works. Older builds cannot read profiles saved with additional buckets.
+
+The new workspace includes direct prefix navigation, session bookmarks, recent directories, previous-page navigation, page-local filtering and sorting, icon-only grid view and multi-select. Copy public URLs, keys or a JSON manifest for the selected files, or copy all successful upload links.
+
+The separate [API archive](https://github.com/qhqj/nekox-oss-tool/releases/download/v1.0.0/Nekox-OSS-Tool-1.0.0-api.zip) provides browser ESM and TypeScript declarations, a Node.js 22+ CLI and a Python example. See the [v1 contract](api/README.md). The CLI takes one JSON header over stdin, followed by up to 64 MiB of raw bytes for uploads. It never reads the desktop vault or starts a server. Use `npm run build:api` and `node tests/api-package.mjs` to build and check the package offline.
+
 ## Features
 
 - Configure Region, Bucket, AccessKey, optional STS Token, Endpoint and public base URL. Paste an OSS hostname to detect the Bucket and Region.
@@ -86,12 +94,12 @@ npx tauri icon public/app-icon.svg
 
 ## Releases
 
-`.github/workflows/release.yml` runs Windows type checks, frontend and NSIS builds on `v*` tags, then publishes the installer and SHA-256 checksums to GitHub Releases. Keep the application version consistent in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json` before tagging.
+`.github/workflows/release.yml` runs Windows type checks, frontend and NSIS builds on `v*` tags, then publishes the installer, API archive and SHA-256 checksums to GitHub Releases. Keep the application version consistent in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json` before tagging.
 
 ```bash
 git push origin main
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 Use a new version and tag for subsequent releases. This workflow does not add automatic in-app updates.

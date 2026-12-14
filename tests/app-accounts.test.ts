@@ -15,10 +15,11 @@ vi.mock('../src/utils/config-storage', () => ({
 }))
 vi.mock('../src/services/oss', () => ({
   OssBrowserService: class {
-    connect = mocks.connect
+    async connect(...args: unknown[]) { await mocks.connect(...args); return mocks.list('', '') }
     list = mocks.list
     disconnect = mocks.disconnect
     signedDownloadUrl = mocks.signDownload
+    publicUrl = (key: string) => 'https://cdn.example.test/' + key
   },
 }))
 vi.mock('../src/utils/windowControls', () => ({
@@ -214,12 +215,67 @@ describe('account and upload isolation', () => {
     wrapper.unmount()
   })
 
+  it('switches configured buckets atomically and isolates bookmarks and directory requests', async () => {
+    const profile = { ...account('a'), buckets: [{ bucket: 'assets', region: 'oss-cn-hangzhou', endpoint: '', publicBaseUrl: 'https://assets.example.test' }] }
+    mocks.load.mockResolvedValue({ accounts: [profile], activeAccountId: 'a' })
+    const wrapper = start(); await flushPromises()
+    await wrapper.get('[aria-label="输入目录路径"]').trigger('click')
+    await wrapper.get('form input').setValue('photos/2026')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.list).toHaveBeenLastCalledWith('photos/2026/', '')
+    await wrapper.get('.star').trigger('click')
+    expect(wrapper.get('.places').text()).toContain('photos/2026/')
+    mocks.list.mockRejectedValueOnce(new Error('列表被拒绝'))
+    await wrapper.get('#bucket-switch').setValue('assets'); await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('bucket-a')
+    expect(wrapper.get('.path-bar').text()).toContain('photos')
+    expect(mocks.save).toHaveBeenCalledTimes(1)
+    wrapper.findComponent({ name: 'ConfigModal' }).vm.$emit('close')
+    let release!: (value: ReturnType<typeof result>) => void
+    mocks.list.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    await wrapper.get('.refresh').trigger('click')
+    await wrapper.get('#bucket-switch').setValue('assets'); await flushPromises()
+    expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ bucket: 'assets', region: 'oss-cn-hangzhou', accessKeySecret: 'synthetic-secret' }), 'a')
+    expect(wrapper.get('h1').text()).toBe('assets')
+    expect(wrapper.get('.places').text()).not.toContain('photos/2026/')
+    release(result('late.txt')); await flushPromises()
+    expect(wrapper.text()).not.toContain('late.txt')
+    await wrapper.get('#bucket-switch').setValue('bucket-a'); await flushPromises()
+    expect(wrapper.get('.places').text()).toContain('photos/2026/')
+    expect(wrapper.get('.path-bar').text()).toBe('根目录')
+    wrapper.unmount()
+  })
+
+  it('copies only visible files, without credentials or network calls, and clears selection on paging', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    mocks.list.mockResolvedValueOnce({ entries: [...result('image.PNG').entries, ...result('a.md').entries,
+      { type: 'folder', name: 'image', key: 'image/', size: 0 }], isTruncated: true, nextContinuationToken: 'two' })
+    const wrapper = start(); await flushPromises()
+    const click = async (label: string) => wrapper.findAll('button').find((item) => item.text() === label)!.trigger('click')
+    await wrapper.get('[type=search]').setValue('IMAGE')
+    await wrapper.get('[aria-label="全选可见文件"]').setValue(true)
+    await click('复制 JSON 清单'); await flushPromises()
+    expect(JSON.parse(writeText.mock.calls[0][0])).toEqual({ version: 1, bucket: 'bucket-a', prefix: '',
+      files: [{ name: 'image.PNG', key: 'image.PNG', size: 12, publicUrl: 'https://cdn.example.test/image.PNG' }] })
+    expect(mocks.list).toHaveBeenCalledOnce()
+    expect(mocks.signDownload).not.toHaveBeenCalled()
+    await click('下一页'); await flushPromises()
+    expect(mocks.list).toHaveBeenLastCalledWith('', 'two')
+    expect(wrapper.text()).not.toContain('已选')
+    await click('上一页'); await flushPromises()
+    expect(mocks.list).toHaveBeenLastCalledWith('', '')
+    wrapper.unmount()
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
   it('blocks profile changes for the lifetime of an upload dialog', async () => {
     const wrapper = start()
     await flushPromises()
     const upload = wrapper.findAll('button').find((button) => button.text() === '上传文件 / 文件夹')!
     await upload.trigger('click')
     expect(wrapper.get('#account-switch').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#bucket-switch').attributes('disabled')).toBeDefined()
     wrapper.findComponent({ name: 'ConfigModal' }).vm.$emit('connect', account('b'))
     await flushPromises()
     expect(mocks.connect).toHaveBeenCalledTimes(1)

@@ -76,21 +76,14 @@ try {
     $tauriVersion = (Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
     if ($version -ne $tauriVersion) { throw 'Frontend and desktop versions differ.' }
 
+    & npm.cmd run build:api
+    if ($LASTEXITCODE -ne 0) { throw 'API build failed.' }
+    & node tests/api-package.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'API package checks failed.' }
     & npm.cmd run build:desktop -- -- --locked
     if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
 
-    $bundleDirectory = Join-Path $projectRoot 'src-tauri/target/release/bundle/nsis'
-    $packages = @(Get-ChildItem -LiteralPath $bundleDirectory -Filter "*_${version}_x64-setup.exe" -File)
-    if ($packages.Count -ne 1) { throw 'Expected exactly one Windows x64 NSIS installer for this version.' }
-    $outputDirectory = Join-Path $projectRoot 'install'
-    New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-    $name = "Nekox-OSS-Tool-$version-windows-x64-setup.exe"
-    $destination = Join-Path $outputDirectory $name
-    Copy-Item -LiteralPath $packages[0].FullName -Destination $destination -Force
-    $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  $name" | Set-Content -LiteralPath (Join-Path $outputDirectory 'SHA256SUMS.txt') -Encoding ascii
-    Write-Output "Installer: $destination"
-    Write-Output "SHA256: $hash"
+    & (Join-Path $PSScriptRoot 'collect-release.ps1')
 }
 finally {
     Pop-Location
